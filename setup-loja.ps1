@@ -1,12 +1,18 @@
 param(
   [string]$Dir = 'C:\Cupom System',
   [string]$Apps = 'gerencial,pdv,pedido,cup',
+  [Parameter(Mandatory = $false)]
   [int]$Loja = 0,
   [string]$Version = '',
   [ValidateSet('x64', 'ia32')]
   [string]$Arch = 'x64',
+  [string]$Cnpj = '',
+  [string]$Whatsapp = '',
+  [string]$Usuario = '',
+  [string]$Senha = '',
   [string]$Log = '',
   [switch]$SkipUpdate,
+  [switch]$SkipActivate,
   [switch]$OnlyDownload
 )
 
@@ -89,17 +95,25 @@ function Read-ExpectedSha {
   return ''
 }
 
-function Invoke-CupomCli {
+function Invoke-CupomCliJson {
   param(
     [string]$Exe,
     [string[]]$CliArgs
   )
   $all = @('--cupom-cli') + $CliArgs
   Write-Host (">> {0} {1}" -f $Exe, ($all -join ' '))
-  & $Exe @all
-  if ($LASTEXITCODE -ne 0) {
-    throw "CLI falhou (exit $LASTEXITCODE): $($all -join ' ')"
+  $raw = & $Exe @all 2>&1 | Out-String
+  Write-Host $raw
+  $line = ($raw -split "`r?`n" | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1)
+  if (-not $line) {
+    throw "CLI sem JSON: $($all -join ' ')"
   }
+  $envelope = $line | ConvertFrom-Json
+  if (-not $envelope.ok) {
+    $msg = if ($envelope.erro.mensagem) { $envelope.erro.mensagem } else { 'falha' }
+    throw "CLI falhou: $msg"
+  }
+  return $envelope
 }
 
 if (-not (Test-IsAdmin)) {
@@ -156,11 +170,53 @@ if (-not (Test-Path -LiteralPath $gerencial)) {
 }
 
 if (-not $SkipUpdate) {
-  Invoke-CupomCli -Exe $gerencial -CliArgs @('atualizar', '--app', 'todos', '--verificar', '--output', 'json')
-  Invoke-CupomCli -Exe $gerencial -CliArgs @('atualizar', '--app', 'todos', '--sim', '--output', 'json')
+  [void](Invoke-CupomCliJson -Exe $gerencial -CliArgs @('atualizar', '--app', 'todos', '--verificar', '--output', 'json'))
+  [void](Invoke-CupomCliJson -Exe $gerencial -CliArgs @('atualizar', '--app', 'todos', '--sim', '--output', 'json'))
 }
 
-Write-Host "Concluido. Setup $($release.Version) em $Dir (sem vinculo remoto)."
-Write-Host "Ativacao da loja: somente no Gerencial depois de instalado, nunca pelo setup."
+if (-not $SkipActivate) {
+  if ($Loja -le 0 -or -not $Cnpj -or -not $Whatsapp -or -not $Usuario -or -not $Senha) {
+    Write-Host 'Ativacao pulada: informe -Loja -Cnpj -Whatsapp -Usuario -Senha (empresa ja no Painel).'
+  } else {
+    [void](Invoke-CupomCliJson -Exe $gerencial -CliArgs @(
+      'auth', 'login',
+      '--usuario', $Usuario,
+      '--senha', $Senha,
+      '--output', 'json'
+    ))
+
+    Write-Host 'Solicitando autorizacao no Painel (codigo verificador)...'
+    $pedido = Invoke-CupomCliJson -Exe $gerencial -CliArgs @(
+      'setup', 'ativar',
+      '--via-painel',
+      '--aguardar',
+      '--cnpj', $Cnpj,
+      '--whatsapp', $Whatsapp,
+      '--loja', "$Loja",
+      '--output', 'json'
+    )
+    $solicitacaoId = [string]$pedido.dados.solicitacaoId
+    if ([string]::IsNullOrWhiteSpace($solicitacaoId)) {
+      throw 'Painel nao devolveu solicitacaoId.'
+    }
+    Write-Host "Solicitacao: $solicitacaoId"
+    Write-Host 'No Painel: aprove a solicitacao e copie o codigo verificador.'
+    $codigoPainel = Read-Host 'Cole o codigo do Painel'
+    if ([string]::IsNullOrWhiteSpace($codigoPainel)) {
+      throw 'Codigo do Painel obrigatorio.'
+    }
+    [void](Invoke-CupomCliJson -Exe $gerencial -CliArgs @(
+      'setup', 'ativar',
+      '--cnpj', $Cnpj,
+      '--whatsapp', $Whatsapp,
+      '--codigo', $codigoPainel.Trim(),
+      '--solicitacao', $solicitacaoId,
+      '--output', 'json'
+    ))
+    Write-Host 'Loja ativada via Painel.'
+  }
+}
+
+Write-Host "Concluido. Setup $($release.Version) em $Dir"
 Write-Host "Log: $Log"
 exit 0
