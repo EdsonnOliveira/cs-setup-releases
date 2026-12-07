@@ -160,7 +160,7 @@ if (-not $SkipUpdate) {
   Invoke-CupomCli -Exe $gerencial -CliArgs @('atualizar', '--app', 'todos', '--sim', '--output', 'json')
 }
 
-Write-Host "Concluido. Setup $($release.Version) em $Dir (sem ativar loja/Supabase)."
-Write-Host "Ativacao da loja: so no Gerencial (tela ou --cupom-cli setup ativar), nunca pelo setup."
+Write-Host "Concluido. Setup $($release.Version) em $Dir (sem vinculo remoto)."
+Write-Host "Ativacao da loja: somente no Gerencial depois de instalado, nunca pelo setup."
 Write-Host "Log: $Log"
 exit 0
