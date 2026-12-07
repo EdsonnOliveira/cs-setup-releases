@@ -5,14 +5,7 @@ param(
   [string]$Version = '',
   [ValidateSet('x64', 'ia32')]
   [string]$Arch = 'x64',
-  [string]$Cnpj = '',
-  [string]$Whatsapp = '',
-  [string]$Codigo = '',
-  [string]$Usuario = '',
-  [string]$Senha = '',
-  [int]$Terminal = 0,
   [string]$Log = '',
-  [switch]$SkipActivate,
   [switch]$SkipUpdate,
   [switch]$OnlyDownload
 )
@@ -162,41 +155,12 @@ if (-not (Test-Path -LiteralPath $gerencial)) {
   throw "Gerencial nao encontrado em $gerencial"
 }
 
-if (-not $SkipActivate -and $Usuario -and $Senha) {
-  Invoke-CupomCli -Exe $gerencial -CliArgs @(
-    'auth', 'login',
-    '--usuario', $Usuario,
-    '--senha', $Senha,
-    '--output', 'json'
-  )
-
-  if ($Cnpj -and $Whatsapp) {
-    $ativar = @(
-      'setup', 'ativar',
-      '--cnpj', $Cnpj,
-      '--whatsapp', $Whatsapp,
-      '--output', 'json'
-    )
-    if ($Loja -gt 0) { $ativar += @('--loja', "$Loja") }
-    if ($Codigo) { $ativar += @('--codigo', $Codigo) }
-    Invoke-CupomCli -Exe $gerencial -CliArgs $ativar
-  }
-
-  if ($Terminal -gt 0) {
-    Invoke-CupomCli -Exe $gerencial -CliArgs @(
-      'pdv', 'terminal', 'cadastrar',
-      '--codigo', "$Terminal",
-      '--tipo', 'normal',
-      '--output', 'json'
-    )
-  }
-}
-
 if (-not $SkipUpdate) {
   Invoke-CupomCli -Exe $gerencial -CliArgs @('atualizar', '--app', 'todos', '--verificar', '--output', 'json')
   Invoke-CupomCli -Exe $gerencial -CliArgs @('atualizar', '--app', 'todos', '--sim', '--output', 'json')
 }
 
-Write-Host "Concluido. Setup $($release.Version) em $Dir"
+Write-Host "Concluido. Setup $($release.Version) em $Dir (sem ativar loja/Supabase)."
+Write-Host "Ativacao da loja: so no Gerencial (tela ou --cupom-cli setup ativar), nunca pelo setup."
 Write-Host "Log: $Log"
 exit 0
