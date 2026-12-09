@@ -101,12 +101,33 @@ function Invoke-CupomCliJson {
     [string[]]$CliArgs
   )
   $all = @('--cupom-cli') + $CliArgs
-  Write-Host (">> {0} {1}" -f $Exe, ($all -join ' '))
+  $safeArgs = [System.Collections.Generic.List[string]]::new()
+  $secretValues = [System.Collections.Generic.List[string]]::new()
+  $redactNext = $false
+  foreach ($arg in $all) {
+    if ($redactNext) {
+      $safeArgs.Add('***')
+      if (-not [string]::IsNullOrEmpty($arg)) {
+        $secretValues.Add($arg)
+      }
+      $redactNext = $false
+      continue
+    }
+    $safeArgs.Add($arg)
+    if ($arg -in @('--senha', '--password')) {
+      $redactNext = $true
+    }
+  }
+  Write-Host (">> {0} {1}" -f $Exe, ($safeArgs -join ' '))
   $raw = & $Exe @all 2>&1 | Out-String
-  Write-Host $raw
+  $safeRaw = $raw
+  foreach ($secret in $secretValues) {
+    $safeRaw = $safeRaw.Replace($secret, '***')
+  }
+  Write-Host $safeRaw
   $line = ($raw -split "`r?`n" | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1)
   if (-not $line) {
-    throw "CLI sem JSON: $($all -join ' ')"
+    throw "CLI sem JSON: $($safeArgs -join ' ')"
   }
   $envelope = $line | ConvertFrom-Json
   if (-not $envelope.ok) {
@@ -132,31 +153,33 @@ Write-Host "Baixando $($release.Artifact) ($([math]::Round($release.Size / 1MB, 
 Invoke-WebRequest -Uri $release.Url -OutFile $setupPath -UseBasicParsing
 
 $expected = Read-ExpectedSha -ShaUrl $release.ShaUrl -Artifact $release.Artifact
-if ($expected) {
-  $actual = Get-Sha256File -Path $setupPath
-  if ($actual -ne $expected) {
-    throw "SHA256 divergente. esperado=$expected atual=$actual"
-  }
-  Write-Host "SHA256 ok: $actual"
+if (-not $expected) {
+  throw "SHA256 oficial ausente ou invalido para $($release.Artifact)."
 }
+$actual = Get-Sha256File -Path $setupPath
+if ($actual -ne $expected) {
+  throw "SHA256 divergente. esperado=$expected atual=$actual"
+}
+Write-Host "SHA256 ok: $actual"
 
 if ($OnlyDownload) {
   Write-Host "Download ok: $setupPath"
   exit 0
 }
 
-$argList = @(
-  '/S'
-  "/DIR=$Dir"
-  "/APPS=$Apps"
-  "/LOG=$Log"
-)
+if ($Dir.Contains('"') -or $Log.Contains('"')) {
+  throw 'DIR e LOG nao podem conter aspas.'
+}
+if ($Apps -notmatch '^(gerencial|pdv|pedido|pedido-venda|cup|cupai|cup-ai)(,(gerencial|pdv|pedido|pedido-venda|cup|cupai|cup-ai))*$') {
+  throw "Lista de apps invalida: $Apps"
+}
+$argLine = "/S /DIR=`"$Dir`" /APPS=$Apps /LOG=`"$Log`""
 if ($Loja -gt 0) {
-  $argList += "/LOJA=$Loja"
+  $argLine += " /LOJA=$Loja"
 }
 
 Write-Host "Instalando em $Dir ..."
-$proc = Start-Process -FilePath $setupPath -ArgumentList $argList -Wait -PassThru
+$proc = Start-Process -FilePath $setupPath -ArgumentList $argLine -Wait -PassThru
 Write-Host "Setup saiu com $($proc.ExitCode)"
 if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 8) {
   throw "Setup falhou (exit $($proc.ExitCode)). Log: $Log"
